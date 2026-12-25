@@ -1,0 +1,41 @@
+# fly.toml app configuration file generated for aeza-chess-license on 2026-12-25T17:43:16+03:00
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'aeza-chess-license'
+primary_region = 'fra'
+kill_signal = 'SIGTERM'
+kill_timeout = '10s'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  GUILD_ID = '1583810008330674289'
+  GUILD_INFO_CHANNEL_ID = '1583810009567989802'
+  HOST = '0.0.0.0'
+  KEY_PEPPER = 'aeza-chess-pepper-v1'
+  OWNER_IDS = '1068838916301529118,1584028821013790760'
+  PORT = '8080'
+  STATE_GIST_ID = 'cb17f810d146c09c70bf7696a9d39978'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'off'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  [[http_service.checks]]
+    interval = '30s'
+    timeout = '6s'
+    grace_period = '15s'
+    method = 'GET'
+    path = '/health'
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '256mb'
+  cpus = 1
