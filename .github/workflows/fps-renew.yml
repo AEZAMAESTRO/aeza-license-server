@@ -1,0 +1,35 @@
+name: FPS.ms daily free-server renewal
+
+# Keeps the always-on free FPS.ms container (licence API + Discord bot) alive.
+# FPS.ms free servers renew for 24 h at a time; once the remaining time is under 24 h the billing
+# page shows "Add 24 hours". This job opens that page in a cloud browser and clicks it.
+on:
+  schedule:
+    - cron: '17 */3 * * *'      # every 3 hours (UTC); renews any time the window is open, otherwise exits quietly
+  workflow_dispatch:
+
+concurrency:
+  group: fps-renew
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+
+      - name: Renew the free server (if the window is open)
+        env:
+          FPS_COOKIES: ${{ secrets.FPS_COOKIES }}
+          FPS_SERVER_UUID: b65cd2c6-e7f6-4350-b4ee-a3b090976fb1
+        run: xvfb-run -a node scripts/fps-renew.js
