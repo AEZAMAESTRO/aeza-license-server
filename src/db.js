@@ -30,8 +30,8 @@ function hashKey(key, pepper = '') {
 function maskKey(key) {
   const k = String(key || '').trim().toUpperCase();
   const parts = k.split('-');
-  if (parts.length === 5) return `AEZA-••••-••••-••••-${parts[4]}`;
-  return k.length > 8 ? `${k.slice(0, 4)}••••${k.slice(-4)}` : '••••';
+  if (parts.length === 5) return `AEZA-\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022-${parts[4]}`;
+  return k.length > 8 ? `${k.slice(0, 4)}\u2022\u2022\u2022\u2022${k.slice(-4)}` : '\u2022\u2022\u2022\u2022';
 }
 
 function addMonths(date, months) {
@@ -66,10 +66,14 @@ class LicenseDB {
   }
 
   _load() {
+    const fixMask = (m) => { const tail = String(m || '').replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase() || '????'; return 'AEZA-\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022-' + tail; };
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (!raw || typeof raw !== 'object') throw new Error('corrupt');
-      return { keys: [], audit: [], panel: null, links: {}, config: {}, ...raw };
+      const data = { keys: [], audit: [], panel: null, links: {}, config: {}, ...raw };
+      // Repair any masked keys written by older builds whose source file was not UTF-8 safe.
+      for (const k of data.keys || []) { if (!k || typeof k.keyMasked !== 'string' || /[^\x20-\x7E]/.test(k.keyMasked) || !k.keyMasked.startsWith('AEZA-')) k.keyMasked = fixMask(k.keyMasked); }
+      return data;
     } catch {
       return { keys: [], audit: [], panel: null, links: {}, config: {} };
     }
@@ -98,7 +102,7 @@ class LicenseDB {
   /** Create a new, unassigned licence key. Returns { record, key } (plaintext only returned here). */
   createKey({ months, label = '', createdBy = 'owner' } = {}) {
     const m = Number(months);
-    if (!Number.isInteger(m) || m < 1 || m > 48) throw new Error('Duration must be 1–48 months');
+    if (!Number.isInteger(m) || m < 1 || m > 48) throw new Error('Duration must be 1\u201348 months');
     const now = Date.now();
     const key = `AEZA-${randomString(4)}-${randomString(4)}-${randomString(4)}-${randomString(4)}`;
     const record = {
@@ -109,7 +113,7 @@ class LicenseDB {
       deviceId: null, deviceName: null, sessions: {}, stats: { logins: 0, lastLoginAt: null, lastSeenAt: null, totalPlayMs: 0 },
     };
     this.data.keys.push(record);
-    this.audit('key.create', `${record.keyMasked} · ${record.durationLabel}${label ? ' · ' + label : ''}`, createdBy);
+    this.audit('key.create', `${record.keyMasked} \u00B7 ${record.durationLabel}${label ? ' \u00B7 ' + label : ''}`, createdBy);
     this._saveNow();
     this._changed({ type: 'create', id: record.id });
     return { record, key };
@@ -173,7 +177,7 @@ class LicenseDB {
     if (existing.length >= limit) { for (const [old] of existing.slice(0, existing.length - limit + 1)) delete k.sessions[old]; }
     k.sessions[sid] = { deviceId, deviceName: String(deviceName).slice(0, 60), createdAt: now, lastSeen: now };
     k.stats.logins += 1; k.stats.lastLoginAt = now; k.stats.lastSeenAt = now;
-    this.audit('key.login', `${k.keyMasked} · ${deviceName}`, 'api');
+    this.audit('key.login', `${k.keyMasked} \u00B7 ${deviceName}`, 'api');
     this._saveNow();
     this._changed({ type: 'login', id: k.id });
     return { ok: true, key: k, sessionId: sid };
@@ -234,7 +238,7 @@ class LicenseDB {
     const now = Date.now();
     if (!k.expiresAt) { k.months = Math.max(1, k.months + m); k.durationLabel = durationLabel(k.months); }
     else { const base = Math.max(now, k.expiresAt); k.expiresAt = addMonths(new Date(base), m).getTime(); }
-    this.audit('key.extend', `${k.keyMasked} · ${m > 0 ? '+' : ''}${m} months`, actor); this._saveNow();
+    this.audit('key.extend', `${k.keyMasked} \u00B7 ${m > 0 ? '+' : ''}${m} months`, actor); this._saveNow();
     this._changed({ type: 'extend', id: k.id });
     return k;
   }
