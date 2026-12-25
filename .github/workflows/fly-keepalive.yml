@@ -1,0 +1,18 @@
+name: Fly keep-alive (bot + licence API)
+
+on:
+  schedule:
+    - cron: '*/4 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping licence API (wakes the Fly machine and keeps the bot online)
+        run: |
+          echo "wake: $(date -u +%H:%M:%S)"
+          code=$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 90 https://aeza-chess-license.fly.dev/health || true)
+          echo "HTTP $code"; cat /tmp/health.json || true
+          test "$code" = "200"
