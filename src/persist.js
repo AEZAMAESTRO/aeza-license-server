@@ -2,7 +2,7 @@
 /**
  * Cloud persistence: mirrors the local data files (db.json, bot-config.json) to a private GitHub Gist.
  * Render's free instances have an ephemeral filesystem, so on every boot we pull the gist first,
- * and whenever a file changes we push it back (debounced). No extra dependencies — plain fetch.
+ * and whenever a file changes we push it back (debounced). No extra dependencies \u2014 plain fetch.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,7 +43,7 @@ class GistStore {
         n++;
       }
       for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
-      this.log(`[persist] pulled ${n} file(s) from gist ${this.gistId.slice(0, 8)}…`);
+      this.log(`[persist] pulled ${n} file(s) from gist ${this.gistId.slice(0, 8)}\u2026`);
       return true;
     } catch (e) { this.log('[persist] pull failed:', e.message); return false; }
   }
