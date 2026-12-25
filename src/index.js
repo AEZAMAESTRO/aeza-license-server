@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Aeza Chess — licence API + Discord bot host.
+ * Aeza Chess \u2014 licence API + Discord bot host.
  */
 require('dotenv').config({ path: require('node:path').join(__dirname, '..', '.env'), quiet: true });
 const path = require('node:path');
@@ -111,7 +111,7 @@ async function bootstrap() {
 
 server = app.listen(PORT, HOST, () => {
   console.log(`[api] Aeza licence API on http://${HOST}:${PORT}`);
-  if (!adminToken) console.log('[api] WARNING: ADMIN_TOKEN is not set — admin routes are locked.');
+  if (!adminToken) console.log('[api] WARNING: ADMIN_TOKEN is not set \u2014 admin routes are locked.');
 });
 
 // Discord bot is optional at boot: the API still works without a token.
@@ -122,7 +122,7 @@ if (process.env.DISCORD_TOKEN) {
     bot = startBot({ db, adminToken, apiBase: `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`, ownerIds: String(process.env.OWNER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean) });
   } catch (e) { console.error('[bot] failed to start:', e.message); }
 } else {
-  console.log('[bot] DISCORD_TOKEN not set — bot not started (API only).');
+  console.log('[bot] DISCORD_TOKEN not set \u2014 bot not started (API only).');
 }
 
 const shutdown = () => { try { bot?.destroy(); } catch { /* ignore */ } server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); };
