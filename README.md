@@ -1,5 +1,8 @@
 # Aeza Chess — licence API + Discord bot
 
+**Live:** https://aeza-chess-license.fly.dev (Fly.io, app `aeza-chess-license`, region `fra`, always on).
+
+
 Hosts the licence server and the private Discord key bot for Aeza Chess.
 
 - `POST /v1/login` — activate / validate a key (single-PC lock)
@@ -51,3 +54,11 @@ Render's free instances reset their disk on every deploy/spin-down. To keep keys
 
 - The app must point to the Render URL (`https://<service>.onrender.com`). It tries URLs in order, so keeping the localhost fallback is harmless.
 - While the service sleeps, the first request wakes it (~30–50 s). The desktop app timeout is 8 s, so a cold start shows "Cannot reach…" until the service is warm — use a paid instance or a monitor ping to avoid that.
+
+
+## Always-on hosting (FPS.ms) + daily renewal
+
+- Public HTTPS URL: https://pale-bolt.hostedbyfps.com
+- Direct endpoint: gold.kiwi.fpsorchard.com:10045
+- `.github/workflows/fps-renew.yml` runs every 3 h in GitHub Actions, opens the FPS billing page in a cloud browser and clicks "Add 24 hours" whenever the renewal window is open.
+- Secret: `FPS_COOKIES` = Playwright cookie JSON (long-lived `remember_web` cookie for panel.fps.ms).
