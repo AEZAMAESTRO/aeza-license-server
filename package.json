@@ -1,0 +1,19 @@
+{
+  "name": "aeza-license-server",
+  "version": "1.0.0",
+  "description": "Private licensing API and Discord control room for Aeza Chess.",
+  "main": "src/index.js",
+  "private": true,
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/db.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1",
+    "dotenv": "17.2.3",
+    "express": "5.1.0"
+  }
+}
