@@ -14,6 +14,7 @@ const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
 const PEPPER = process.env.KEY_PEPPER || 'aeza-chess-pepper-v1';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+const adminToken = process.env.ADMIN_TOKEN || '';
 
 // Cloud persistence: on Render (ephemeral disk) mirror data files to a private gist so keys survive restarts.
 const gist = new GistStore({
@@ -73,7 +74,6 @@ app.post('/v1/logout', (req, res) => {
 });
 
 // ---- Admin API (used by the Discord bot; protected by a shared admin token) ----------------
-const adminToken = process.env.ADMIN_TOKEN || '';
 function requireAdmin(req, res, next) {
   const t = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (!adminToken || t !== adminToken) return res.status(401).json({ ok: false, code: 'UNAUTHORIZED' });
