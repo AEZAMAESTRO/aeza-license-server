@@ -1,0 +1,54 @@
+name: Discord bot 24/7 (GitHub runner)
+
+# Hosts the Aeza Chess Discord bot on GitHub's runners: free, unlimited minutes for public repos,
+# and a job can run for up to 6 hours. We run ~5h50m, then the next scheduled run (every 3 hours)
+# takes over. The licence API itself lives on Fly (https://aeza-chess-license.fly.dev).
+# Both share the same key database through the private state gist.
+
+on:
+  schedule:
+    - cron: '0 */3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: aeza-discord-bot
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 357
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --omit=dev
+      - name: Run the Discord bot
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          OWNER_IDS: ${{ vars.OWNER_IDS }}
+          GUILD_ID: ${{ vars.GUILD_ID }}
+          GUILD_INFO_CHANNEL_ID: ${{ vars.GUILD_INFO_CHANNEL_ID }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          KEY_PEPPER: 'aeza-chess-pepper-v1'
+          STATE_GIST_ID: ${{ vars.STATE_GIST_ID }}
+          STATE_GIST_TOKEN: ${{ secrets.STATE_GIST_TOKEN }}
+          API_BASE: 'https://aeza-chess-license.fly.dev'
+        run: |
+          set -o pipefail
+          # Run for ~5h50m; if the bot crashes, restart it (up to 6 times).
+          end=$((SECONDS + 21000))
+          tries=0
+          while [ $SECONDS -lt $end ] && [ $tries -lt 7 ]; do
+            tries=$((tries+1))
+            echo "::group::bot start #$tries $(date -u +%H:%M:%S)"
+            timeout $((end - SECONDS)) node src/bot-runner.js || rc=$?
+            echo "::endgroup:: bot exited rc=${rc:-0} at $(date -u +%H:%M:%S)"
+            rc=0
+            unset rc
+            sleep 5
+          done
+          echo "bot window finished at $(date -u +%H:%M:%S)"
