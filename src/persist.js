@@ -83,7 +83,11 @@ class GistStore {
       await this._api('PATCH', { files });
       for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
       this.lastPush = Date.now();
-    } catch (e) { this.log('[persist] push failed:', e.message); }
+    } catch (e) {
+      this.log('[persist] push failed:', String(e.message || e).replace(/\s+/g, ' ').slice(0, 140));
+      // Back off: remember the current file mtimes so we don't hammer the API in a tight loop.
+      for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
+    }
     finally { this.pushing = false; }
   }
 }
