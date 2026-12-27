@@ -24,6 +24,7 @@ const adminToken = process.env.ADMIN_TOKEN || '';
   });
   await gist.pull();
   const db = new LicenseDB({ dataDir: DATA_DIR, pepper: PEPPER });
+  gist.onRemoteChange = () => { try { const fresh = new LicenseDB({ dataDir: DATA_DIR, pepper: PEPPER }); db.data = fresh.data; console.log('[bot-runner] db reloaded after remote change (keys=' + db.data.keys.length + ')'); } catch (e) { console.log('[bot-runner] reload failed:', e.message); } };
   gist.watch();
   const flush = async () => { try { await gist.pushNow(); } catch { /* ignore */ } };
   process.on('SIGTERM', async () => { await flush(); process.exit(0); });
