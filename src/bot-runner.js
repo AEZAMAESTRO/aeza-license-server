@@ -34,12 +34,17 @@ const adminToken = process.env.ADMIN_TOKEN || '';
     db, adminToken, apiBase: process.env.API_BASE || 'https://aeza-chess-license.fly.dev',
     ownerIds: String(process.env.OWNER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
   });
-  bot.once('clientReady', () => console.log('[bot-runner] connected; hosting on GitHub Actions'));
+  bot.once('clientReady', async () => {
+    console.log('[bot-runner] connected; hosting on GitHub Actions');
+    // Heartbeat in the gist so the dashboard/owner can see the bot is alive on a GitHub runner.
+    const beat = async () => { try { const f = path.join(DATA_DIR, 'bot-config.json'); let c = {}; try { c = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { c = {}; } c.runnerAliveAt = Date.now(); c.runnerHost = process.env.GITHUB_RUN_ID || 'runner'; fs.writeFileSync(f, JSON.stringify(c, null, 2)); await gist.pushNow(); } catch { /* ignore */ } };
+    beat(); setInterval(beat, 120000);
+  });
   // Keep the process alive even if Discord's socket hiccups: log the state every 10 minutes.
   setInterval(async () => {
     try { await gist.pushNow(); } catch { /* ignore */ }
-    console.log(`[bot-runner] alive · ws=${bot.ws ? bot.ws.status : '?'} · ping=${bot.ws ? bot.ws.ping : '?'}ms · keys=${db.all().length} · ${new Date().toISOString()}`);
+    console.log(`[bot-runner] alive \u00B7 ws=${bot.ws ? bot.ws.status : '?'} \u00B7 ping=${bot.ws ? bot.ws.ping : '?'}ms \u00B7 keys=${db.all().length} \u00B7 ${new Date().toISOString()}`);
   }, 600000);
   // If the websocket closes unexpectedly, exit non-zero so the workflow restarts us.
-  bot.on('shardDisconnect', () => { console.log('[bot-runner] shard disconnected — exiting for restart'); setTimeout(async () => { await flush(); process.exit(2); }, 1500); });
+  bot.on('shardDisconnect', () => { console.log('[bot-runner] shard disconnected \u2014 exiting for restart'); setTimeout(async () => { await flush(); process.exit(2); }, 1500); });
 })().catch((e) => { console.error('[bot-runner] fatal', e && e.stack || e); process.exit(1); });
