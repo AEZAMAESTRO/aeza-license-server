@@ -19,6 +19,7 @@ kill_timeout = '10s'
   OWNER_IDS = '1068838916301529118,1584028821013790760'
   PORT = '8080'
   STATE_GIST_ID = 'cb17f810d146c09c70bf7696a9d39978'
+  DATA_DIR = '/data'
 
 [http_service]
   internal_port = 8080
@@ -39,3 +40,7 @@ kill_timeout = '10s'
   size = 'shared-cpu-1x'
   memory = '256mb'
   cpus = 1
+
+[mounts]
+  source = 'aeza_data'
+  destination = '/data'
