@@ -116,7 +116,7 @@ server = app.listen(PORT, HOST, () => {
 
 // Discord bot is optional at boot: the API still works without a token.
 bot = null;
-if (process.env.DISCORD_TOKEN) {
+if (process.env.DISCORD_TOKEN && process.env.BOT_DISABLED !== '1') {
   try {
     const { startBot } = require('./bot');
     bot = startBot({ db, adminToken, apiBase: `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`, ownerIds: String(process.env.OWNER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean) });
