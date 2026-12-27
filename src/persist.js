@@ -97,15 +97,28 @@ class GistStore {
   }
   get enabled() { return !!(this.gistId && this.token && this.gistId !== 'none'); }
 
-  async _api(method, body) {
+  async _apiOnce(method, body) {
     const res = await fetch(`https://api.github.com/gists/${this.gistId}`, {
       method,
       headers: { authorization: `Bearer ${this.token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'aeza-license-server' },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) throw new Error(`gist ${method} ${res.status}: ${(await res.text()).slice(0, 140)}`);
+    if (!res.ok) { const err = new Error(`gist ${method} ${res.status}: ${(await res.text()).slice(0, 140)}`); err.status = res.status; throw err; }
     return res.json();
+  }
+
+  /** Retry transient errors (GitHub secondary rate limits / 5xx) with backoff. */
+  async _api(method, body) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try { return await this._apiOnce(method, body); } catch (e) {
+        lastErr = e; const st = e && e.status;
+        if (attempt < 3 && (st === 403 || st === 429 || st === 502 || st === 503 || !st)) { await new Promise((r) => setTimeout(r, 2500 * (attempt + 1))); continue; }
+        throw e;
+      }
+    }
+    throw lastErr;
   }
 
   async _fetchGist() {
@@ -202,7 +215,7 @@ class GistStore {
       } catch (e) { this.log('[persist] watch error:', e.message); }
     }, intervalMs);
     // pull-merge every 5 s so keys/sessions created on the other host appear here quickly
-    this.pullTimer = setInterval(() => { this.syncFromRemote().catch(() => {}); }, 5000);
+    this.pullTimer = setInterval(() => { this.syncFromRemote().catch(() => {}); }, 7000);
   }
 
   /** Merge the gist with local, write the merged copy locally, then PATCH the gist. */
