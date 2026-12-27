@@ -13,6 +13,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+/** Deterministic JSON (sorted keys) for cheap equality checks. */
+function canonical(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+  return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
+}
+
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
 
 /** Merge two db.json objects (remote = cloud, local = this process). Returns a new merged object. */
@@ -166,6 +173,9 @@ class GistStore {
       } catch { /* keep local */ }
     }
     for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
+    // Does the remote copy already match our merged local copy? (If yes, a PATCH would be a no-op.)
+    this._remoteInSync = true;
+    for (const f of this.files) { if (remoteFiles[f] == null) { this._remoteInSync = false; continue; } try { const mine = JSON.parse(this._readLocal(f)); const theirs = JSON.parse(remoteFiles[f]); if (canonical(mine) !== canonical(theirs)) this._remoteInSync = false; } catch { if ((this._readLocal(f) || '') !== remoteFiles[f]) this._remoteInSync = false; } }
     return changed;
   }
 
@@ -201,7 +211,7 @@ class GistStore {
   }
 
   /** Watch local files: push changes (merged) and periodically pick up remote changes. */
-  watch(intervalMs = 2000, settleMs = 1200) {
+  watch(intervalMs = 2000, settleMs = 4000) {
     if (!this.enabled) return;
     this.timer = setInterval(async () => {
       try {
@@ -209,6 +219,7 @@ class GistStore {
         if (this._changed()) {
           if (!this.dirtySince) { this.dirtySince = Date.now(); return; }
           if (Date.now() - this.dirtySince < settleMs) return;
+          if (this.lastPush && Date.now() - this.lastPush < 12000) return; // trailing push: dirtySince stays set, retried next tick
           this.dirtySince = 0;
           await this.pushNow();
         }
@@ -226,6 +237,7 @@ class GistStore {
       let remote = {};
       try { remote = await this._fetchGist(); } catch (e) { remote = {}; this.log('[persist] pre-push fetch failed:', String(e.message || e).slice(0, 80)); }
       if (Object.keys(remote).length) await this._mergeFromRemote(remote, true);
+      if (Object.keys(remote).length && this._remoteInSync) { for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } } return; }
       const files = {};
       for (const f of this.files) {
         const p = path.join(this.dataDir, f);
@@ -234,6 +246,7 @@ class GistStore {
       }
       if (!Object.keys(files).length) return;
       await this._api('PATCH', { files });
+      this._remoteInSync = true;
       for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
       this.lastPush = Date.now();
     } catch (e) {
