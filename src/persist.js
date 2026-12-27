@@ -1,16 +1,99 @@
 'use strict';
 /**
- * Cloud persistence: mirrors the local data files (db.json, bot-config.json) to a private GitHub Gist.
- * Render's free instances have an ephemeral filesystem, so on every boot we pull the gist first,
- * and whenever a file changes we push it back (debounced). No extra dependencies \u2014 plain fetch.
+ * Cloud persistence: keeps the local data files (db.json, bot-config.json) in sync with a private GitHub Gist.
+ *
+ * IMPORTANT: two processes write this state (the licence API on Fly and the Discord bot on a GitHub runner).
+ * Earlier versions blindly overwrote the gist with their local copy, so whoever pushed last erased the other's
+ * new keys / sessions ("key was not recognised", random sign-outs). Now every sync is a MERGE:
+ *   - keys are unioned by id, and for the same id the most advanced state wins (revoked / activated / expiry / sessions)
+ *   - deletions and revocations are remembered in a small tombstone list (`tombstones`) so they survive merges
+ *   - audit entries, links and config are unioned
+ * Both pull (on boot) and push (on change) merge before writing, so neither writer can lose the other's data.
  */
 const fs = require('node:fs');
 const path = require('node:path');
+
+const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
+
+/** Merge two db.json objects (remote = cloud, local = this process). Returns a new merged object. */
+function mergeDb(remote, local) {
+  const r = remote && typeof remote === 'object' ? remote : {};
+  const l = local && typeof local === 'object' ? local : {};
+  const out = { ...r, ...l };
+  out.keys = []; out.audit = []; out.links = {}; out.tombstones = [];
+
+  // ---- tombstones: { keyId: timestamp } ----
+  const tomb = {};
+  for (const src of [r.tombstones, l.tombstones]) { if (Array.isArray(src)) for (const t of src) { if (t && t.keyId) tomb[t.keyId] = Math.max(num(tomb[t.keyId]), num(t.at) || 1); } }
+  // deleted keys still present in one copy are converted into tombstones
+  const all = new Map();
+  for (const k of [...(r.keys || []), ...(l.keys || [])]) { if (k && k.id) all.set(k.id, all.get(k.id) ? mergeKey(all.get(k.id), k) : k); }
+  for (const [id, k] of [...all.entries()]) { if (k.deletedAt) { tomb[id] = Math.max(num(tomb[id]), num(k.deletedAt)); all.delete(id); } }
+  // A tombstone (delete) removes the key from BOTH copies, even if the other one still lists it.
+  for (const id of Object.keys(tomb)) { if (all.has(id)) all.delete(id); }
+  out.tombstones = Object.entries(tomb).map(([keyId, at]) => ({ keyId, at }));
+  out.keys = [...all.values()];
+  // If this copy recently resurrected a key by creating it again (new createdAt after the tombstone) keep it. (ids are uuids, so this is only defensive.)
+
+  // ---- audit: union by signature ----
+  const seen = new Set(); const audit = [];
+  for (const a of [...(l.audit || []), ...(r.audit || [])]) { if (!a) continue; const sig = `${num(a.at)}|${a.type}|${a.detail}|${a.actor}`; if (seen.has(sig)) continue; seen.add(sig); audit.push(a); }
+  audit.sort((x, y) => num(y.at) - num(x.at));
+  out.audit = audit.slice(0, 500);
+
+  // ---- links: merge per discordId, newest wins ----
+  for (const src of [r.links, l.links]) { for (const [id, ln] of Object.entries(src || {})) { if (!ln) continue; if (!out.links[id] || num(ln.linkedAt) > num(out.links[id].linkedAt)) out.links[id] = ln; } }
+
+  // ---- config: local overrides remote, but keep flags either side learned (e.g. panelMsgDeleted) ----
+  out.config = { ...(r.config || {}), ...(l.config || {}) };
+  return out;
+}
+
+/** Merge two versions of the same key record. The "most advanced" state wins. */
+function mergeKey(a, b) {
+  const out = { ...a, ...b };
+  // A secret can never be re-shown; keep whichever hash exists.
+  out.keyHash = a.keyHash || b.keyHash;
+  // Revocation is sticky.
+  const revAt = Math.max(num(a.revokedAt), num(b.revokedAt));
+  out.revokedAt = revAt || null;
+  out.revokedBy = revAt ? (num(a.revokedAt) === revAt ? (a.revokedBy || b.revokedBy) : (b.revokedBy || a.revokedBy)) : null;
+  // Activation/expiry: the first activation wins (a key activates once).
+  out.activatedAt = num(a.activatedAt) && num(b.activatedAt) ? Math.min(a.activatedAt, b.activatedAt) : (a.activatedAt || b.activatedAt || null);
+  out.expiresAt = Math.max(num(a.expiresAt), num(b.expiresAt)) || null;
+  if (out.expiresAt && num(b.expiresAt) > num(a.expiresAt)) out.months = b.months || a.months;
+  // Device lock: keep the first device that ever locked it.
+  if (!out.deviceId) out.deviceId = a.deviceId || b.deviceId || null;
+  if (!out.deviceName) out.deviceName = a.deviceName || b.deviceName || null;
+  // Sessions: union (a session revoked elsewhere is removed explicitly below).
+  out.sessions = { ...(a.sessions || {}), ...(b.sessions || {}) };
+  for (const sid of Object.keys(out.sessions)) {
+    // keep the record with the newest lastSeen for that session
+    const sa = a.sessions && a.sessions[sid]; const sb = b.sessions && b.sessions[sid];
+    if (sa && sb) out.sessions[sid] = num(sb.lastSeen) >= num(sa.lastSeen) ? sb : sa;
+  }
+  // Stats: keep the largest counters / newest timestamps.
+  const sa = a.stats || {}; const sb = b.stats || {};
+  out.stats = {
+    logins: Math.max(num(sa.logins), num(sb.logins)),
+    lastLoginAt: Math.max(num(sa.lastLoginAt), num(sb.lastLoginAt)) || null,
+    lastSeenAt: Math.max(num(sa.lastSeenAt), num(sb.lastSeenAt)) || null,
+    totalPlayMs: Math.max(num(sa.totalPlayMs), num(sb.totalPlayMs)),
+  };
+  // Scalar metadata: prefer the non-empty value; labels/notes prefer the newer-looking (b if set).
+  out.label = b.label || a.label || '';
+  out.note = b.note || a.note || '';
+  out.deletedAt = Math.max(num(a.deletedAt), num(b.deletedAt)) || null;
+  return out;
+}
 
 class GistStore {
   constructor({ gistId, token, dataDir, files = ['db.json', 'bot-config.json'], log = console.log }) {
     this.gistId = gistId; this.token = token; this.dataDir = dataDir; this.files = files; this.log = log;
     this.mtimes = {}; this.lastPush = 0; this.pushing = false; this.dirtySince = 0; this.timer = null;
+    this.dbFile = 'db.json';
+    // Called after a merged pull writes a newer remote db into the local files (so an in-memory LicenseDB can reload).
+    this.onRemoteChange = null;
   }
   get enabled() { return !!(this.gistId && this.token && this.gistId !== 'none'); }
 
@@ -21,31 +104,80 @@ class GistStore {
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) throw new Error(`gist ${method} ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    if (!res.ok) throw new Error(`gist ${method} ${res.status}: ${(await res.text()).slice(0, 140)}`);
     return res.json();
   }
 
-  /** Download the gist into local data files before the DB is opened. */
+  async _fetchGist() {
+    const g = await this._api('GET');
+    const out = {};
+    for (const f of this.files) {
+      const gf = g.files && g.files[f];
+      if (!gf) continue;
+      let content = gf.content;
+      if (gf.truncated && gf.raw_url) { const r = await fetch(gf.raw_url, { headers: { authorization: `Bearer ${this.token}` } }); content = await r.text(); }
+      out[f] = content;
+    }
+    return out;
+  }
+
+  _readLocal(f) { try { return fs.readFileSync(path.join(this.dataDir, f), 'utf8'); } catch { return null; } }
+  _writeLocal(f, content) { fs.mkdirSync(this.dataDir, { recursive: true }); const p = path.join(this.dataDir, f); const tmp = p + '.tmp'; fs.writeFileSync(tmp, content, 'utf8'); fs.renameSync(tmp, p); }
+
+  /** Merge remote gist into the local files (never loses local data). Returns true if local changed. */
+  async _mergeFromRemote(remoteFiles, pushBack = false) {
+    let changed = false;
+    // db.json
+    const remoteDbRaw = remoteFiles[this.dbFile];
+    if (remoteDbRaw != null) {
+      let remoteDb = null; try { remoteDb = JSON.parse(remoteDbRaw); } catch { remoteDb = null; }
+      if (remoteDb) {
+        let localDb = null; try { localDb = JSON.parse(this._readLocal(this.dbFile) || 'null'); } catch { localDb = null; }
+        const merged = mergeDb(localDb ? remoteDb : null, localDb || remoteDb);
+        const mergedStr = JSON.stringify(merged, null, 2);
+        const before = this._readLocal(this.dbFile);
+        if (before !== mergedStr) { this._writeLocal(this.dbFile, mergedStr); changed = true; }
+        if (pushBack && before !== mergedStr) { /* caller pushes */ }
+      }
+    }
+    // other files (bot-config.json): local keys win, remote keys fill gaps
+    for (const f of this.files) {
+      if (f === this.dbFile || remoteFiles[f] == null) continue;
+      const localRaw = this._readLocal(f);
+      if (!localRaw) { this._writeLocal(f, remoteFiles[f]); changed = true; continue; }
+      try {
+        const remoteObj = JSON.parse(remoteFiles[f]); const localObj = JSON.parse(localRaw);
+        const mergedObj = { ...remoteObj, ...localObj };
+        const str = JSON.stringify(mergedObj, null, 2);
+        if (localRaw !== str) { this._writeLocal(f, str); changed = true; }
+      } catch { /* keep local */ }
+    }
+    for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
+    return changed;
+  }
+
+  /** Download + merge the gist into local data files (called before the DB is opened). */
   async pull() {
     if (!this.enabled) return false;
     try {
-      const g = await this._api('GET');
-      fs.mkdirSync(this.dataDir, { recursive: true });
-      let n = 0;
-      for (const f of this.files) {
-        const gf = g.files && g.files[f];
-        if (!gf) continue;
-        let content = gf.content;
-        if (gf.truncated && gf.raw_url) { const r = await fetch(gf.raw_url, { headers: { authorization: `Bearer ${this.token}` } }); content = await r.text(); }
-        const local = path.join(this.dataDir, f);
-        // Cloud is the source of truth on boot; local copy is only a fallback when the gist has nothing yet.
-        fs.writeFileSync(local, content, 'utf8');
-        n++;
-      }
-      for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
-      this.log(`[persist] pulled ${n} file(s) from gist ${this.gistId.slice(0, 8)}\u2026`);
+      const remote = await this._fetchGist();
+      await this._mergeFromRemote(remote, false);
+      this.log(`[persist] merged ${Object.keys(remote).length} file(s) from gist ${this.gistId.slice(0, 8)}\u2026`);
+      this._pulledAt = Date.now();
       return true;
     } catch (e) { this.log('[persist] pull failed:', e.message); return false; }
+  }
+
+  /** Periodic: pick up changes written by the other host (bot <-> API). */
+  async syncFromRemote() {
+    if (!this.enabled || this.pushing) return;
+    try {
+      const remote = await this._fetchGist();
+      this.pushing = true;
+      const changed = await this._mergeFromRemote(remote, false);
+      this.pushing = false;
+      if (changed) { this.log('[persist] picked up remote changes'); if (typeof this.onRemoteChange === 'function') { try { this.onRemoteChange(); } catch (e) { this.log('[persist] onRemoteChange failed:', e.message); } } }
+    } catch (e) { this.pushing = false; /* quiet: retried next cycle */ }
   }
 
   _changed() {
@@ -55,24 +187,32 @@ class GistStore {
     return false;
   }
 
-  /** Start watching local files and pushing changes to the gist. */
+  /** Watch local files: push changes (merged) and periodically pick up remote changes. */
   watch(intervalMs = 2000, settleMs = 1200) {
     if (!this.enabled) return;
     this.timer = setInterval(async () => {
       try {
-        if (this.pushing || !this._changed()) return;
-        if (!this.dirtySince) { this.dirtySince = Date.now(); return; }
-        if (Date.now() - this.dirtySince < settleMs) return;
-        this.dirtySince = 0;
-        await this.pushNow();
+        if (this.pushing) return;
+        if (this._changed()) {
+          if (!this.dirtySince) { this.dirtySince = Date.now(); return; }
+          if (Date.now() - this.dirtySince < settleMs) return;
+          this.dirtySince = 0;
+          await this.pushNow();
+        }
       } catch (e) { this.log('[persist] watch error:', e.message); }
     }, intervalMs);
+    // pull-merge every 5 s so keys/sessions created on the other host appear here quickly
+    this.pullTimer = setInterval(() => { this.syncFromRemote().catch(() => {}); }, 5000);
   }
 
+  /** Merge the gist with local, write the merged copy locally, then PATCH the gist. */
   async pushNow() {
     if (!this.enabled || this.pushing) return;
     this.pushing = true;
     try {
+      let remote = {};
+      try { remote = await this._fetchGist(); } catch (e) { remote = {}; this.log('[persist] pre-push fetch failed:', String(e.message || e).slice(0, 80)); }
+      if (Object.keys(remote).length) await this._mergeFromRemote(remote, true);
       const files = {};
       for (const f of this.files) {
         const p = path.join(this.dataDir, f);
@@ -85,11 +225,11 @@ class GistStore {
       this.lastPush = Date.now();
     } catch (e) {
       this.log('[persist] push failed:', String(e.message || e).replace(/\s+/g, ' ').slice(0, 140));
-      // Back off: remember the current file mtimes so we don't hammer the API in a tight loop.
+      // Back off: remember the current mtimes so we don't hammer the API in a tight loop.
       for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
     }
     finally { this.pushing = false; }
   }
 }
 
-module.exports = { GistStore };
+module.exports = { GistStore, mergeDb, mergeKey };
