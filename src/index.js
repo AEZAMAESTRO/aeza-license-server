@@ -107,6 +107,9 @@ let server = null, bot = null;
 async function bootstrap() {
   const pulled = await gist.pull();
   db = new LicenseDB({ dataDir: DATA_DIR, pepper: PEPPER });
+  // The Discord bot (GitHub runner) shares this DB through the same gist. When a merged pull brings in changes made
+  // elsewhere (new keys, stops, logouts), reload the in-memory copy so this API sees them immediately.
+  gist.onRemoteChange = () => { try { const fresh = new LicenseDB({ dataDir: DATA_DIR, pepper: PEPPER }); db.data = fresh.data; console.log('[persist] db reloaded after remote change (keys=' + db.data.keys.length + ')'); } catch (e) { console.log('[persist] reload failed:', e.message); } };
   registerRoutes();
 
 server = app.listen(PORT, HOST, () => {
