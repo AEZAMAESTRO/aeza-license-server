@@ -1,33 +1,24 @@
-name: Fly keep-alive (bot + licence API)
+name: Fly keep-alive (licence API)
 
-# Fly's free "trial" machines stop 5 minutes after start unless they receive traffic.
-# GitHub's cron can be delayed a lot on quiet repos, so each job stays alive for ~5h40m and
-# pings /health every 3 minutes. Runs are scheduled every 2 hours, so they overlap and the
-# bot + licence API stay reachable 24/7. (Public repo => Actions minutes are free.)
+# The licence API lives on Fly (https://aeza-chess-license.fly.dev). Its free machine wakes automatically on any request.
+# This workflow keeps it warm for ~9 minutes every hour (pings /health every 60 s). No push trigger (avoids noisy runs).
 
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '5 * * * *'
   workflow_dispatch:
-  push:
-    branches: [ main ]
-
-concurrency:
-  group: fly-keepalive
-  cancel-in-progress: false
 
 jobs:
   keepalive:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 14
     steps:
-      - name: Ping licence API every 3 minutes for ~5h40m
+      - name: Ping licence API every 60 s for ~9 minutes
         run: |
-          end=$((SECONDS + 20400))
-          n=0
+          end=$((SECONDS + 540)); n=0
           while [ $SECONDS -lt $end ]; do
             n=$((n+1))
-            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 70 https://aeza-chess-license.fly.dev/health || true)
-            echo "$(date -u +%H:%M:%S) ping $n → HTTP $code $(cat /tmp/h.json 2>/dev/null | head -c 90)"
-            sleep 175
+            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 60 https://aeza-chess-license.fly.dev/health || true)
+            echo "$(date -u +%H:%M:%S) ping $n -> HTTP $code $(head -c 80 /tmp/h.json 2>/dev/null)"
+            sleep 60
           done
