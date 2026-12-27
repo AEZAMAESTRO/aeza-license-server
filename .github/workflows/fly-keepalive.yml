@@ -2,17 +2,22 @@ name: Fly keep-alive (bot + licence API)
 
 on:
   schedule:
-    - cron: '*/4 * * * *'
+    - cron: '*/3 * * * *'
   workflow_dispatch:
+  push:
+    branches: [ main ]
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - name: Ping licence API (wakes the Fly machine and keeps the bot online)
         run: |
-          echo "wake: $(date -u +%H:%M:%S)"
-          code=$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 90 https://aeza-chess-license.fly.dev/health || true)
-          echo "HTTP $code"; cat /tmp/health.json || true
-          test "$code" = "200"
+          for i in 1 2 3; do
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 75 https://aeza-chess-license.fly.dev/health || true)
+            echo "try $i → HTTP $code"; cat /tmp/health.json 2>/dev/null; echo
+            [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          exit 1
