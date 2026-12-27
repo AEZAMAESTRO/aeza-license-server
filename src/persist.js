@@ -20,6 +20,20 @@ function canonical(v) {
   return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
 }
 
+/** Stable projection of the data that actually matters for sync (ignores heartbeat noise). */
+function signature(f, obj) {
+  if (f === 'db.json') {
+    const o = obj || {};
+    return JSON.stringify({
+      keys: (o.keys || []).map((k) => ({ id: k.id, keyHash: k.keyHash, months: k.months, durationLabel: k.durationLabel, createdAt: k.createdAt, createdBy: k.createdBy, activatedAt: k.activatedAt || null, expiresAt: k.expiresAt || null, revokedAt: k.revokedAt || null, revokedBy: k.revokedBy || null, deletedAt: k.deletedAt || null, label: k.label || '', note: k.note || '', deviceId: k.deviceId || null, deviceName: k.deviceName || null, sessions: Object.keys(k.sessions || {}).sort() })).sort((a, b) => String(a.id).localeCompare(String(b.id))),
+      tombstones: (o.tombstones || []).map((t) => t.keyId + '@' + t.at).sort(),
+      links: o.links || {}, config: o.config || {}, panel: o.panel || null,
+    });
+  }
+  const c = { ...(obj || {}) }; delete c.runnerAliveAt; delete c.runnerHost;
+  return JSON.stringify(c);
+}
+
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
 
 /** Merge two db.json objects (remote = cloud, local = this process). Returns a new merged object. */
@@ -175,7 +189,7 @@ class GistStore {
     for (const f of this.files) { try { this.mtimes[f] = fs.statSync(path.join(this.dataDir, f)).mtimeMs; } catch { /* none */ } }
     // Does the remote copy already match our merged local copy? (If yes, a PATCH would be a no-op.)
     this._remoteInSync = true;
-    for (const f of this.files) { if (remoteFiles[f] == null) { this._remoteInSync = false; continue; } try { const mine = JSON.parse(this._readLocal(f)); const theirs = JSON.parse(remoteFiles[f]); if (canonical(mine) !== canonical(theirs)) this._remoteInSync = false; } catch { if ((this._readLocal(f) || '') !== remoteFiles[f]) this._remoteInSync = false; } }
+    for (const f of this.files) { if (remoteFiles[f] == null) { this._remoteInSync = false; continue; } try { const mine = JSON.parse(this._readLocal(f)); const theirs = JSON.parse(remoteFiles[f]); if (signature(f, mine) !== signature(f, theirs)) this._remoteInSync = false; } catch { if ((this._readLocal(f) || '') !== remoteFiles[f]) this._remoteInSync = false; } }
     return changed;
   }
 
